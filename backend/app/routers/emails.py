@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import AuditLog, EmailDraft, Notification, Task, User, UserMailConfig
-from app.routers.tasks import serialize_task
+from app.routers.tasks import _resolve_assignees, serialize_task
 from app.schemas import (
     EmailDraftApproveRequest,
     EmailDraftOut,
@@ -362,10 +362,10 @@ async def approve_draft_to_task(
         except Exception:
             due_dt = None
 
-    if payload.assignee_id is not None:
-        u_res = await db.execute(select(User).where(User.id == payload.assignee_id, User.is_active.is_(True)))
-        if not u_res.scalar_one_or_none():
-            raise HTTPException(status_code=400, detail="Responsable no válido")
+    if payload.assignee_ids is not None or payload.assignee_id is not None:
+        assignee_users = await _resolve_assignees(payload.assignee_ids, payload.assignee_id, db)
+    else:
+        assignee_users = [current_user]
 
     task = Task(
         title=(payload.title or extracted.get("title") or draft.subject)[:235],
@@ -377,7 +377,8 @@ async def approve_draft_to_task(
         due_date=due_dt,
         is_private=payload.is_private,
         creator_id=current_user.id,
-        assignee_id=payload.assignee_id if payload.assignee_id is not None else current_user.id,
+        assignee_id=assignee_users[0].id if assignee_users else None,
+        assignees=assignee_users,
         source_email_id=draft.id,
     )
     db.add(task)
@@ -394,14 +395,15 @@ async def approve_draft_to_task(
             changes_json={"draft_id": draft.id, "sender": draft.sender, "subject": draft.subject},
         )
     )
-    if task.assignee_id and task.assignee_id != current_user.id:
-        db.add(
-            Notification(
-                user_id=task.assignee_id,
-                task_id=task.id,
-                message=f"{current_user.full_name} creó una tarea desde correo y te la asignó: {task.title}",
+    for u in assignee_users:
+        if u.id != current_user.id:
+            db.add(
+                Notification(
+                    user_id=u.id,
+                    task_id=task.id,
+                    message=f"{current_user.full_name} creó una tarea desde correo y te la asignó: {task.title}",
+                )
             )
-        )
 
     await db.commit()
     await db.refresh(task)

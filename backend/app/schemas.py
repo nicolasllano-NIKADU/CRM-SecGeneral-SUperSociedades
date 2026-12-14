@@ -85,6 +85,7 @@ class TaskCreate(BaseModel):
     due_date: datetime | None = None
     is_private: bool = False
     assignee_id: int | None = None
+    assignee_ids: list[int] | None = None
 
 
 class TaskUpdate(BaseModel):
@@ -98,6 +99,7 @@ class TaskUpdate(BaseModel):
     clear_due_date: bool = False
     is_private: bool | None = None
     assignee_id: int | None = None
+    assignee_ids: list[int] | None = None
     unassign: bool = False
 
 
@@ -115,6 +117,8 @@ class TaskOut(BaseModel):
     creator_name: str
     assignee_id: int | None
     assignee_name: str | None
+    assignee_ids: list[int] = []
+    assignee_names: list[str] = []
     source_email_id: int | None
     created_at: datetime
     updated_at: datetime
@@ -212,6 +216,7 @@ class EmailDraftApproveRequest(BaseModel):
     due_date: datetime | None = None
     is_private: bool = False
     assignee_id: int | None = None
+    assignee_ids: list[int] | None = None
 
 
 class EmailSyncResponse(BaseModel):

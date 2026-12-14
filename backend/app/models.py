@@ -1,11 +1,13 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
     Boolean,
+    Column,
     DateTime,
     ForeignKey,
     Integer,
     JSON,
     String,
+    Table,
     Text,
     UniqueConstraint,
 )
@@ -26,6 +28,14 @@ TASK_CATEGORIES = (
     "Contratación",
     "Despacho",
     "General",
+)
+
+
+task_assignees = Table(
+    "task_assignees",
+    Base.metadata,
+    Column("task_id", ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
 )
 
 
@@ -64,6 +74,7 @@ class Task(Base):
 
     creator: Mapped["User"] = relationship("User", foreign_keys=[creator_id], lazy="selectin")
     assignee: Mapped["User | None"] = relationship("User", foreign_keys=[assignee_id], lazy="selectin")
+    assignees: Mapped[list["User"]] = relationship("User", secondary=task_assignees, lazy="selectin")
     subtasks: Mapped[list["Subtask"]] = relationship(
         "Subtask", back_populates="task", cascade="all, delete-orphan", order_by="Subtask.position, Subtask.id", lazy="selectin"
     )

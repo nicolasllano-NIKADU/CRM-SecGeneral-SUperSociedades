@@ -37,6 +37,7 @@ async def get_dashboard_summary(
                 Task.is_private.is_(False),
                 Task.creator_id == current_user.id,
                 Task.assignee_id == current_user.id,
+                Task.assignees.any(User.id == current_user.id),
             )
         )
     )
@@ -75,7 +76,11 @@ async def get_dashboard_summary(
 
     workload: list[DashboardUserWorkload] = []
     for u in users:
-        u_tasks = [t for t in tasks if t.assignee_id == u.id]
+        u_tasks = [
+            t
+            for t in tasks
+            if t.assignee_id == u.id or any(a.id == u.id for a in (t.assignees or []))
+        ]
         u_active = sum(1 for t in u_tasks if t.status != "completada")
         u_overdue = sum(
             1

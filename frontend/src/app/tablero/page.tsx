@@ -52,7 +52,7 @@ export default function TableroPage() {
   const [formCategory, setFormCategory] = useState("General");
   const [formRef, setFormRef] = useState("");
   const [formDue, setFormDue] = useState("");
-  const [formAssignee, setFormAssignee] = useState<string>("");
+  const [formAssignees, setFormAssignees] = useState<number[]>([]);
   const [formPrivate, setFormPrivate] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -109,7 +109,7 @@ export default function TableroPage() {
           category: formCategory,
           reference_code: formRef || null,
           due_date: formDue ? new Date(`${formDue}T17:00:00`).toISOString() : null,
-          assignee_id: formAssignee ? Number(formAssignee) : null,
+          assignee_ids: formAssignees,
           is_private: formPrivate,
         }),
       });
@@ -119,6 +119,7 @@ export default function TableroPage() {
       setFormDesc("");
       setFormRef("");
       setFormDue("");
+      setFormAssignees([]);
       setFormPrivate(false);
     } finally {
       setSaving(false);
@@ -493,22 +494,35 @@ export default function TableroPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">Responsable</label>
-                  <select
-                    value={formAssignee}
-                    onChange={(e) => setFormAssignee(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2"
-                  >
-                    <option value="">Sin asignar</option>
-                    {users.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.full_name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="col-span-2">
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Responsables (puedes seleccionar uno o varios)
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {users.map((u) => {
+                      const active = formAssignees.includes(u.id);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() =>
+                            setFormAssignees((prev) =>
+                              active ? prev.filter((id) => id !== u.id) : [...prev, u.id]
+                            )
+                          }
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                            active
+                              ? "border-navy-900 bg-navy-900 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {u.full_name}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div>
+                <div className="col-span-2">
                   <label className="mb-1 block font-semibold text-slate-700">Fecha Límite</label>
                   <input
                     type="date"
@@ -622,25 +636,37 @@ export default function TableroPage() {
                     ))}
                   </select>
                 </div>
-                <div className="col-span-2 sm:col-span-1">
-                  <label className="mb-1 block font-semibold text-slate-500">Responsable</label>
-                  <select
-                    value={selectedTask.assignee_id || ""}
-                    onChange={(e) =>
-                      handlePatchTask(
-                        selectedTask.id,
-                        e.target.value ? { assignee_id: Number(e.target.value) } : { unassign: true }
-                      )
-                    }
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-medium"
-                  >
-                    <option value="">Sin asignar</option>
-                    {users.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.full_name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="col-span-2 sm:col-span-3">
+                  <label className="mb-1 block font-semibold text-slate-500">
+                    Responsables (clic para asignar/quitar)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {users.map((u) => {
+                      const currentIds =
+                        selectedTask.assignee_ids ??
+                        (selectedTask.assignee_id ? [selectedTask.assignee_id] : []);
+                      const active = currentIds.includes(u.id);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => {
+                            const nextIds = active
+                              ? currentIds.filter((id) => id !== u.id)
+                              : [...currentIds, u.id];
+                            handlePatchTask(selectedTask.id, { assignee_ids: nextIds });
+                          }}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                            active
+                              ? "border-navy-900 bg-navy-900 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {u.full_name}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

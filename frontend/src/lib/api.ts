@@ -43,6 +43,8 @@ export interface TaskOut {
   creator_name: string;
   assignee_id: number | null;
   assignee_name: string | null;
+  assignee_ids?: number[];
+  assignee_names?: string[];
   source_email_id: number | null;
   created_at: string;
   updated_at: string;

@@ -84,4 +84,6 @@ def can_view_task(user: User, task: Task) -> bool:
     """Enforces strict privacy when a task is marked is_private=True."""
     if not task.is_private:
         return True
-    return task.creator_id == user.id or task.assignee_id == user.id
+    if task.creator_id == user.id or task.assignee_id == user.id:
+        return True
+    return any(u.id == user.id for u in (task.assignees or []))

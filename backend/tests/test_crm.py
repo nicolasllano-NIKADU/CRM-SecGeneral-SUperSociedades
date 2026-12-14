@@ -171,6 +171,27 @@ async def test_private_task_isolation_and_lifecycle(client: AsyncClient):
     assert "2026-01-009812" in csv_resp.text
     assert "Nota reservada" not in csv_resp.text
 
+    # Multi-assignee task + private visibility for multiple assignees
+    users_list = (await client.get("/api/auth/users", headers={"Authorization": f"Bearer {token_sec}"})).json()
+    all_ids = [u["id"] for u in users_list]
+    multi_resp = await client.post(
+        "/api/tasks",
+        headers={"Authorization": f"Bearer {token_sec}"},
+        json={
+            "title": "Comité conjunto de Secretaría",
+            "assignee_ids": all_ids,
+            "is_private": True,
+        },
+    )
+    assert multi_resp.status_code == 201
+    assert set(multi_resp.json()["assignee_ids"]) == set(all_ids)
+    # Collaborator is one of the assignees, so they CAN see this private multi-assignee task
+    col_multi = await client.get(
+        f"/api/tasks/{multi_resp.json()['id']}",
+        headers={"Authorization": f"Bearer {token_col}"},
+    )
+    assert col_multi.status_code == 200
+
 
 def test_fernet_encryption_roundtrip():
     secret = "SuperSociedadesAppPass!2026"

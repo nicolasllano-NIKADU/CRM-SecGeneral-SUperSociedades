@@ -27,6 +27,11 @@ router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
 
 def serialize_task(task: Task) -> TaskOut:
+    assignee_users = list(task.assignees or [])
+    if not assignee_users and task.assignee:
+        assignee_users = [task.assignee]
+    assignee_ids = [u.id for u in assignee_users]
+    assignee_names = [u.full_name for u in assignee_users]
     return TaskOut(
         id=task.id,
         title=task.title,
@@ -39,8 +44,10 @@ def serialize_task(task: Task) -> TaskOut:
         is_private=task.is_private,
         creator_id=task.creator_id,
         creator_name=task.creator.full_name if task.creator else "Usuario",
-        assignee_id=task.assignee_id,
-        assignee_name=task.assignee.full_name if task.assignee else None,
+        assignee_id=assignee_ids[0] if assignee_ids else task.assignee_id,
+        assignee_name=", ".join(assignee_names) if assignee_names else (task.assignee.full_name if task.assignee else None),
+        assignee_ids=assignee_ids,
+        assignee_names=assignee_names,
         source_email_id=task.source_email_id,
         created_at=task.created_at,
         updated_at=task.updated_at,
@@ -74,6 +81,7 @@ def _apply_visibility_filter(stmt, user: User):
             Task.is_private.is_(False),
             Task.creator_id == user.id,
             Task.assignee_id == user.id,
+            Task.assignees.any(User.id == user.id),
         )
     )
 
@@ -95,7 +103,7 @@ async def list_tasks(
     if priority:
         stmt = stmt.where(Task.priority == priority)
     if assignee_id is not None:
-        stmt = stmt.where(Task.assignee_id == assignee_id)
+        stmt = stmt.where(or_(Task.assignee_id == assignee_id, Task.assignees.any(User.id == assignee_id)))
     if category:
         stmt = stmt.where(Task.category == category)
     if overdue:
@@ -144,6 +152,9 @@ async def export_tasks_csv(
         ]
     )
     for t in tasks:
+        names = [u.full_name for u in (t.assignees or [])]
+        if not names and t.assignee:
+            names = [t.assignee.full_name]
         writer.writerow(
             [
                 t.id,
@@ -152,7 +163,7 @@ async def export_tasks_csv(
                 t.priority,
                 t.category,
                 t.reference_code or "",
-                t.assignee.full_name if t.assignee else "Sin asignar",
+                ", ".join(names) if names else "Sin asignar",
                 t.creator.full_name if t.creator else "",
                 "Sí" if t.is_private else "No",
                 t.due_date.strftime("%Y-%m-%d %H:%M") if t.due_date else "",
@@ -168,16 +179,32 @@ async def export_tasks_csv(
     )
 
 
+async def _resolve_assignees(
+    assignee_ids: list[int] | None,
+    assignee_id: int | None,
+    db: AsyncSession,
+) -> list[User]:
+    raw_ids = list(assignee_ids or [])
+    if assignee_id is not None and assignee_id not in raw_ids:
+        raw_ids.insert(0, assignee_id)
+    dedup_ids = list(dict.fromkeys(raw_ids))
+    if not dedup_ids:
+        return []
+    u_res = await db.execute(select(User).where(User.id.in_(dedup_ids), User.is_active.is_(True)))
+    found = list(u_res.scalars().all())
+    if len(found) != len(dedup_ids):
+        raise HTTPException(status_code=400, detail="Uno o más responsables no son válidos")
+    by_id = {u.id: u for u in found}
+    return [by_id[uid] for uid in dedup_ids]
+
+
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 async def create_task(
     payload: TaskCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if payload.assignee_id is not None:
-        u_res = await db.execute(select(User).where(User.id == payload.assignee_id, User.is_active.is_(True)))
-        if not u_res.scalar_one_or_none():
-            raise HTTPException(status_code=400, detail="Responsable no válido")
+    assignee_users = await _resolve_assignees(payload.assignee_ids, payload.assignee_id, db)
 
     now = datetime.now(timezone.utc)
     task = Task(
@@ -190,7 +217,8 @@ async def create_task(
         due_date=payload.due_date,
         is_private=payload.is_private,
         creator_id=current_user.id,
-        assignee_id=payload.assignee_id,
+        assignee_id=assignee_users[0].id if assignee_users else None,
+        assignees=assignee_users,
         completed_at=now if payload.status == "completada" else None,
     )
     db.add(task)
@@ -204,20 +232,21 @@ async def create_task(
             changes_json={
                 "status": task.status,
                 "priority": task.priority,
-                "assignee_id": task.assignee_id,
+                "assignee_ids": [u.id for u in assignee_users],
                 "is_private": task.is_private,
             },
         )
     )
 
-    if task.assignee_id and task.assignee_id != current_user.id:
-        db.add(
-            Notification(
-                user_id=task.assignee_id,
-                task_id=task.id,
-                message=f"{current_user.full_name} te asignó la tarea: {task.title}",
+    for u in assignee_users:
+        if u.id != current_user.id:
+            db.add(
+                Notification(
+                    user_id=u.id,
+                    task_id=task.id,
+                    message=f"{current_user.full_name} te asignó la tarea: {task.title}",
+                )
             )
-        )
 
     await db.commit()
     await db.refresh(task)
@@ -276,15 +305,33 @@ async def update_task(
         task.is_private = payload.is_private
 
     if payload.unassign:
-        if task.assignee_id is not None:
-            changes["assignee_id"] = {"from": task.assignee_id, "to": None}
+        if task.assignee_id is not None or task.assignees:
+            changes["assignee_ids"] = {"from": [u.id for u in task.assignees], "to": []}
             task.assignee_id = None
+            task.assignees = []
             action = "reassigned"
+    elif payload.assignee_ids is not None:
+        prev_ids = [u.id for u in (task.assignees or [])]
+        new_users = await _resolve_assignees(payload.assignee_ids, None, db)
+        new_ids = [u.id for u in new_users]
+        if set(new_ids) != set(prev_ids):
+            changes["assignee_ids"] = {"from": prev_ids, "to": new_ids}
+            task.assignees = new_users
+            task.assignee_id = new_ids[0] if new_ids else None
+            action = "reassigned"
+            for u in new_users:
+                if u.id not in prev_ids and u.id != current_user.id:
+                    db.add(
+                        Notification(
+                            user_id=u.id,
+                            task_id=task.id,
+                            message=f"{current_user.full_name} te asignó la tarea: {task.title}",
+                        )
+                    )
     elif payload.assignee_id is not None and payload.assignee_id != task.assignee_id:
-        u_res = await db.execute(select(User).where(User.id == payload.assignee_id, User.is_active.is_(True)))
-        if not u_res.scalar_one_or_none():
-            raise HTTPException(status_code=400, detail="Responsable no válido")
+        new_users = await _resolve_assignees([payload.assignee_id], None, db)
         changes["assignee_id"] = {"from": task.assignee_id, "to": payload.assignee_id}
+        task.assignees = new_users
         task.assignee_id = payload.assignee_id
         action = "reassigned"
         if payload.assignee_id != current_user.id:
