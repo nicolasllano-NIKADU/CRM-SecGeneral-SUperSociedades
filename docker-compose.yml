@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: crm-secgen-postgres-dev
+    environment:
+      POSTGRES_DB: crm_secgen
+      POSTGRES_USER: crm_secgen
+      POSTGRES_PASSWORD: dev_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - crm_dev_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm_secgen -d crm_secgen"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: crm-secgen-backend-dev
+    environment:
+      CRM_ENV: development
+      DATABASE_URL: postgresql+asyncpg://crm_secgen:dev_password@postgres:5432/crm_secgen
+      CRM_SECRET_KEY: dev-only-secret-key-change-in-production-32chars
+      SEED_USER_1_USERNAME: secgeneral
+      SEED_USER_1_NAME: Secretario General
+      SEED_USER_1_EMAIL: secgeneral@supersociedades.gov.co
+      SEED_USER_1_PASSWORD: SecGen2026!
+      SEED_USER_1_ROLE: supervisor
+      SEED_USER_2_USERNAME: admincrm
+      SEED_USER_2_NAME: Coordinación Secretaría General
+      SEED_USER_2_EMAIL: coordinacion@supersociedades.gov.co
+      SEED_USER_2_PASSWORD: Admin2026!
+      SEED_USER_2_ROLE: supervisor
+      SEED_USER_3_USERNAME: colaborador
+      SEED_USER_3_NAME: Colaborador Secretaría General
+      SEED_USER_3_EMAIL: colaborador@supersociedades.gov.co
+      SEED_USER_3_PASSWORD: Colab2026!
+      SEED_USER_3_ROLE: collaborator
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    container_name: crm-secgen-frontend-dev
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  crm_dev_pgdata:
