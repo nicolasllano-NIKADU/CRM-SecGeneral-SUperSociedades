@@ -18,10 +18,15 @@ import { useAuth } from "@/lib/auth";
 import { InstallPwaBanner } from "@/components/InstallPwaBanner";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout, refreshUser } = useAuth();
   const pathname = usePathname();
   const [notifications, setNotifications] = useState<NotificationOut[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [currPwd, setCurrPwd] = useState("1234");
+  const [newPwd, setNewPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
+  const [pwdErr, setPwdErr] = useState("");
+  const [pwdSaving, setPwdSaving] = useState(false);
 
   const loadNotifications = async () => {
     try {
@@ -58,6 +63,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const handleMarkAllRead = async () => {
     await apiFetch("/api/notifications/read-all", { method: "POST" });
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+  };
+
+  const handleFirstLoginPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdErr("");
+    if (newPwd.length < 6) {
+      setPwdErr("La nueva contraseña debe tener al menos 6 caracteres.");
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdErr("Las contraseñas no coinciden.");
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await apiFetch("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ current_password: currPwd, new_password: newPwd }),
+      });
+      await refreshUser();
+    } catch (err) {
+      setPwdErr(err instanceof Error ? err.message : "No se pudo actualizar la contraseña");
+    } finally {
+      setPwdSaving(false);
+    }
   };
 
   return (
@@ -195,6 +225,75 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+
+      {user.must_change_password && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={handleFirstLoginPasswordChange}
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-navy-900">
+              Cambio de contraseña obligatorio
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Hola <strong>{user.full_name}</strong>, por seguridad debes cambiar tu contraseña
+              inicial antes de continuar.
+            </p>
+            {pwdErr && (
+              <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {pwdErr}
+              </div>
+            )}
+            <div className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Contraseña actual
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={currPwd}
+                  onChange={(e) => setCurrPwd(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-navy-700"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Nueva contraseña (mín. 6 caracteres)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-navy-700"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Confirmar nueva contraseña
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-navy-700"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={pwdSaving}
+              className="mt-5 w-full rounded-xl bg-navy-900 py-2.5 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
+            >
+              {pwdSaving ? "Guardando..." : "Guardar nueva contraseña"}
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Mobile Bottom Nav Bar */}
       <nav className="pb-safe fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 py-1.5 backdrop-blur md:hidden">

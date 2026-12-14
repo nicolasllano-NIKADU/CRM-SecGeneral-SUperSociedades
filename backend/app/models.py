@@ -38,6 +38,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
     role: Mapped[str] = mapped_column(String(32), default="collaborator", nullable=False)  # supervisor | collaborator
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 

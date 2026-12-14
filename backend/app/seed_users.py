@@ -43,6 +43,7 @@ async def seed_initial_users(db: AsyncSession) -> None:
             email=email.strip().lower(),
             role=role if role in ("supervisor", "collaborator") else "collaborator",
             hashed_password=hash_password(password),
+            must_change_password=(password == "1234"),
             is_active=True,
         )
         db.add(user)

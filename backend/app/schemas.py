@@ -15,6 +15,7 @@ class UserPublic(BaseModel):
     full_name: str
     email: str
     role: str
+    must_change_password: bool = False
     is_active: bool
 
     model_config = {"from_attributes": True}

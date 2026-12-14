@@ -33,6 +33,7 @@ async def admin_reset_password(
     if not user:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
     user.hashed_password = hash_password(payload.new_password)
+    user.must_change_password = True
     await db.commit()
     return {"message": f"Contraseña restablecida para {user.full_name}"}
 

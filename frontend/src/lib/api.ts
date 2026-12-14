@@ -8,6 +8,7 @@ export interface UserPublic {
   full_name: string;
   email: string;
   role: "supervisor" | "collaborator" | string;
+  must_change_password?: boolean;
   is_active: boolean;
 }
 
