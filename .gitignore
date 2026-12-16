@@ -19,6 +19,7 @@ npm-debug.log*
 .env.prod
 .env.local
 deploy/certs/
+*.xlsx
 
 # OS & IDE
 .DS_Store

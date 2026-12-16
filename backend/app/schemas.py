@@ -3,7 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
-TaskStatus = Literal["pendiente", "en_progreso", "en_revision", "bloqueada", "completada"]
+TaskStatus = Literal["pendiente", "en_curso", "suspendida", "cumplida"]
 TaskPriority = Literal["baja", "media", "alta", "urgente"]
 UserRole = Literal["supervisor", "collaborator"]
 MailProvider = Literal["imap", "ms_graph"]
@@ -76,12 +76,21 @@ class CommentOut(BaseModel):
 
 
 class TaskCreate(BaseModel):
-    title: str = Field(..., min_length=2, max_length=240)
+    item_number: int | None = None
+    title: str = Field(..., min_length=2, max_length=500)
     description: str = ""
+    result: str = ""
     status: TaskStatus = "pendiente"
     priority: TaskPriority = "media"
-    category: str = "General"
+    category: str = "Secretaría General"
+    responsible_name: str = ""
+    responsible_origin: str = ""
+    area: str = ""
+    dependency: str = ""
+    assigned_date: datetime | None = None
+    activity_origin: str = ""
     reference_code: str | None = None
+    sort_order: int | None = None
     due_date: datetime | None = None
     is_private: bool = False
     assignee_id: int | None = None
@@ -89,12 +98,21 @@ class TaskCreate(BaseModel):
 
 
 class TaskUpdate(BaseModel):
-    title: str | None = Field(default=None, min_length=2, max_length=240)
+    item_number: int | None = None
+    title: str | None = Field(default=None, min_length=2, max_length=500)
     description: str | None = None
+    result: str | None = None
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
     category: str | None = None
+    responsible_name: str | None = None
+    responsible_origin: str | None = None
+    area: str | None = None
+    dependency: str | None = None
+    assigned_date: datetime | None = None
+    activity_origin: str | None = None
     reference_code: str | None = None
+    sort_order: int | None = None
     due_date: datetime | None = None
     clear_due_date: bool = False
     is_private: bool | None = None
@@ -105,13 +123,23 @@ class TaskUpdate(BaseModel):
 
 class TaskOut(BaseModel):
     id: int
+    item_number: int | None = None
     title: str
     description: str
+    result: str = ""
     status: str
     priority: str
     category: str
+    responsible_name: str = ""
+    responsible_origin: str = ""
+    area: str = ""
+    dependency: str = ""
+    assigned_date: datetime | None = None
+    activity_origin: str = ""
     reference_code: str | None
+    sort_order: int | None = None
     due_date: datetime | None
+    alert: str = "Sin fecha"
     is_private: bool
     creator_id: int
     creator_name: str
@@ -237,12 +265,33 @@ class DashboardUserWorkload(BaseModel):
 
 
 class DashboardSummary(BaseModel):
+    total_tasks: int
     total_active: int
+    completed_total: int
     overdue: int
-    due_soon_48h: int
-    blocked: int
+    due_soon_7d: int
+    no_due_date: int
+    no_responsible: int
+    suspended: int
     completed_this_week: int
     by_status: dict[str, int]
+    by_dependency: dict[str, int]
     by_category: dict[str, int]
     by_user: list[DashboardUserWorkload]
     urgent_tasks: list[TaskOut]
+
+
+class CatalogsOut(BaseModel):
+    dependencies: list[str] = []
+    areas: list[str] = []
+    responsibles: list[str] = []
+    responsible_origins: list[str] = []
+    activity_origins: list[str] = []
+
+
+class ExcelImportResult(BaseModel):
+    imported: int
+    updated: int
+    skipped: int
+    catalogs_loaded: int
+    message: str

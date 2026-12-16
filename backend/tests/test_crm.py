@@ -130,10 +130,10 @@ async def test_private_task_isolation_and_lifecycle(client: AsyncClient):
     upd = await client.patch(
         f"/api/tasks/{pub_id}",
         headers={"Authorization": f"Bearer {token_sec}"},
-        json={"status": "en_progreso"},
+        json={"status": "en_curso"},
     )
     assert upd.status_code == 200
-    assert upd.json()["status"] == "en_progreso"
+    assert upd.json()["status"] == "en_curso"
 
     sub = await client.post(
         f"/api/tasks/{pub_id}/subtasks",
@@ -152,7 +152,7 @@ async def test_private_task_isolation_and_lifecycle(client: AsyncClient):
     done = await client.patch(
         f"/api/tasks/{pub_id}",
         headers={"Authorization": f"Bearer {token_sec}"},
-        json={"status": "completada"},
+        json={"status": "cumplida"},
     )
     assert done.status_code == 200
     assert done.json()["completed_at"] is not None
@@ -332,4 +332,53 @@ async def test_per_user_email_isolation_sync_and_approve(client: AsyncClient):
         files={"file": ("requerimiento.eml", eml.as_bytes(), "message/rfc822")},
     )
     assert eml_resp.status_code == 201
-    assert eml_resp.json()["extracted_json"]["category"] == "Comités"
+
+
+@pytest.mark.asyncio
+async def test_excel_import_and_export(client: AsyncClient):
+    excel_path = BACKEND_DIR.parent / "00. Tablero Seguimiento Tareas Secretaría General.xlsx"
+    if not excel_path.exists():
+        pytest.skip("Archivo Excel de prueba no presente")
+
+    token_sec = await _login(client, "secgeneral", "SecGen2026!")
+    xlsx_bytes = excel_path.read_bytes()
+
+    imp1 = await client.post(
+        "/api/tasks/import-excel",
+        headers={"Authorization": f"Bearer {token_sec}"},
+        files={
+            "file": (
+                excel_path.name,
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert imp1.status_code == 200, imp1.text
+    assert imp1.json()["imported"] == 217
+    assert imp1.json()["catalogs_loaded"] > 50
+
+    # Re-importing updates idempotently without duplicating rows
+    imp2 = await client.post(
+        "/api/tasks/import-excel",
+        headers={"Authorization": f"Bearer {token_sec}"},
+        files={
+            "file": (
+                excel_path.name,
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert imp2.status_code == 200
+    assert imp2.json()["imported"] == 0
+    assert imp2.json()["updated"] == 217
+
+    cats = await client.get("/api/tasks/catalogs", headers={"Authorization": f"Bearer {token_sec}"})
+    assert cats.status_code == 200
+    assert "Secretaría General" in cats.json()["dependencies"]
+    assert len(cats.json()["responsibles"]) >= 50
+
+    exp = await client.get("/api/tasks/export-excel", headers={"Authorization": f"Bearer {token_sec}"})
+    assert exp.status_code == 200
+    assert len(exp.content) > 5000

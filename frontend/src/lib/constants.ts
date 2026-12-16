@@ -1,9 +1,8 @@
 export const STATUS_COLUMNS = [
   { key: "pendiente", label: "Pendiente", dot: "bg-slate-400", pill: "bg-slate-100 text-slate-700" },
-  { key: "en_progreso", label: "En Progreso", dot: "bg-blue-500", pill: "bg-blue-50 text-blue-700" },
-  { key: "en_revision", label: "En Revisión / V.B.", dot: "bg-amber-500", pill: "bg-amber-50 text-amber-800" },
-  { key: "bloqueada", label: "Bloqueada", dot: "bg-rose-500", pill: "bg-rose-50 text-rose-700" },
-  { key: "completada", label: "Completada", dot: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700" },
+  { key: "en_curso", label: "En curso", dot: "bg-blue-500", pill: "bg-blue-50 text-blue-700" },
+  { key: "suspendida", label: "Suspendida", dot: "bg-rose-500", pill: "bg-rose-50 text-rose-700" },
+  { key: "cumplida", label: "Cumplida", dot: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700" },
 ] as const;
 
 export const PRIORITIES = [
@@ -14,12 +13,31 @@ export const PRIORITIES = [
 ] as const;
 
 export const CATEGORIES = [
-  "Actos Administrativos",
-  "Comités",
-  "Requerimientos",
-  "Contratación",
-  "Despacho",
-  "General",
+  "Secretaría General",
+  "Despacho del Superintendente de Sociedades",
+  "Delegatura de Procedimientos de Insolvencia",
+  "Delegatura de Asuntos Económicos y Societarios",
+  "Delegatura de Supervisión Societaria",
+  "Delegatura de Procedimientos Mercantiles",
+  "Delegatura de Intervención y Asuntos Financieros Especiales",
+  "Intendencias Regionales",
+  "Por confirmar",
+] as const;
+
+export const RESPONSIBLE_ORIGINS = [
+  "Asignado en las notas",
+  "Asignado en Planner",
+  "Sugerido, por validar",
+  "Validado",
+  "Sin asignar",
+] as const;
+
+export const ACTIVITY_ORIGINS = [
+  "Apuntes de diciembre",
+  "Instrucción de la Superintendente",
+  "Seguimiento documental",
+  "Planner de la Secretaría General",
+  "Otro",
 ] as const;
 
 export function getStatusMeta(status: string) {
@@ -30,8 +48,23 @@ export function getPriorityMeta(priority: string) {
   return PRIORITIES.find((p) => p.key === priority) || PRIORITIES[1];
 }
 
+export function getAlertBadge(alert: string): string {
+  switch (alert) {
+    case "Vencida":
+      return "bg-rose-100 text-rose-800 font-semibold";
+    case "Vence en 7 días":
+      return "bg-amber-100 text-amber-800 font-semibold";
+    case "Cumplida":
+      return "bg-emerald-50 text-emerald-700";
+    case "Al día":
+      return "bg-sky-50 text-sky-700";
+    default:
+      return "bg-slate-100 text-slate-500";
+  }
+}
+
 export function isTaskOverdue(dueDate: string | null, status: string): boolean {
-  if (!dueDate || status === "completada") return false;
+  if (!dueDate || status === "cumplida") return false;
   return new Date(dueDate).getTime() < Date.now();
 }
 

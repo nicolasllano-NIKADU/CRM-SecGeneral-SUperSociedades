@@ -19,14 +19,18 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-TASK_STATUSES = ("pendiente", "en_progreso", "en_revision", "bloqueada", "completada")
+TASK_STATUSES = ("pendiente", "en_curso", "suspendida", "cumplida")
 TASK_PRIORITIES = ("baja", "media", "alta", "urgente")
 TASK_CATEGORIES = (
-    "Actos Administrativos",
-    "Comités",
-    "Requerimientos",
-    "Contratación",
-    "Despacho",
+    "Secretaría General",
+    "Despacho del Superintendente de Sociedades",
+    "Delegatura de Procedimientos de Insolvencia",
+    "Delegatura de Asuntos Económicos y Societarios",
+    "Delegatura de Supervisión Societaria",
+    "Delegatura de Procedimientos Mercantiles",
+    "Delegatura de Intervención y Asuntos Financieros Especiales",
+    "Intendencias Regionales",
+    "Por confirmar",
     "General",
 )
 
@@ -57,12 +61,21 @@ class Task(Base):
     __tablename__ = "tasks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    title: Mapped[str] = mapped_column(String(240), nullable=False)
-    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    item_number: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)  # Seguimiento
+    result: Mapped[str] = mapped_column(Text, default="", nullable=False)  # Resultado
     status: Mapped[str] = mapped_column(String(32), default="pendiente", index=True, nullable=False)
     priority: Mapped[str] = mapped_column(String(32), default="media", index=True, nullable=False)
-    category: Mapped[str] = mapped_column(String(80), default="General", index=True, nullable=False)
+    category: Mapped[str] = mapped_column(String(120), default="Secretaría General", index=True, nullable=False)
+    responsible_name: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    responsible_origin: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    area: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    dependency: Mapped[str] = mapped_column(String(200), default="", index=True, nullable=False)
+    assigned_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    activity_origin: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     reference_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    sort_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
     due_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_private: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     creator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
@@ -168,3 +181,14 @@ class Notification(Base):
     message: Mapped[str] = mapped_column(String(400), nullable=False)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class CatalogItem(Base):
+    __tablename__ = "catalog_items"
+    __table_args__ = (
+        UniqueConstraint("kind", "value", name="uq_catalog_kind_value"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    value: Mapped[str] = mapped_column(String(240), nullable=False)

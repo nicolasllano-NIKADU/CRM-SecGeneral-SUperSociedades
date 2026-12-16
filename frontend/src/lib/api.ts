@@ -31,13 +31,23 @@ export interface CommentOut {
 
 export interface TaskOut {
   id: number;
+  item_number?: number | null;
   title: string;
   description: string;
-  status: "pendiente" | "en_progreso" | "en_revision" | "bloqueada" | "completada";
+  result?: string;
+  status: "pendiente" | "en_curso" | "suspendida" | "cumplida";
   priority: "baja" | "media" | "alta" | "urgente";
   category: string;
+  responsible_name?: string;
+  responsible_origin?: string;
+  area?: string;
+  dependency?: string;
+  assigned_date?: string | null;
+  activity_origin?: string;
   reference_code: string | null;
+  sort_order?: number | null;
   due_date: string | null;
+  alert?: string;
   is_private: boolean;
   creator_id: number;
   creator_name: string;
@@ -73,12 +83,17 @@ export interface NotificationOut {
 }
 
 export interface DashboardSummary {
+  total_tasks: number;
   total_active: number;
+  completed_total: number;
   overdue: number;
-  due_soon_48h: number;
-  blocked: number;
+  due_soon_7d: number;
+  no_due_date: number;
+  no_responsible: number;
+  suspended: number;
   completed_this_week: number;
   by_status: Record<string, number>;
+  by_dependency: Record<string, number>;
   by_category: Record<string, number>;
   by_user: Array<{
     user_id: number;
@@ -89,6 +104,22 @@ export interface DashboardSummary {
     completed_count: number;
   }>;
   urgent_tasks: TaskOut[];
+}
+
+export interface CatalogsOut {
+  dependencies: string[];
+  areas: string[];
+  responsibles: string[];
+  responsible_origins: string[];
+  activity_origins: string[];
+}
+
+export interface ExcelImportResult {
+  imported: number;
+  updated: number;
+  skipped: number;
+  catalogs_loaded: number;
+  message: string;
 }
 
 export interface MailConfigOut {
@@ -174,6 +205,25 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     return undefined as T;
   }
   return resp.json() as Promise<T>;
+}
+
+export async function downloadExcelExport(): Promise<void> {
+  const token = typeof window !== "undefined" ? localStorage.getItem(TOKEN_KEY) : null;
+  const resp = await fetch(`${API_BASE}/api/tasks/export-excel`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!resp.ok) {
+    throw new Error("No se pudo exportar el archivo Excel");
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "Tablero_Seguimiento_Secretaria_General.xlsx";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function downloadCsvExport(): Promise<void> {

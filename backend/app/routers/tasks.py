@@ -2,24 +2,31 @@ import csv
 import io
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import can_view_task, get_current_user
 from app.database import get_db
-from app.models import AuditLog, Notification, Subtask, Task, TaskComment, User
+from app.models import AuditLog, CatalogItem, Notification, Subtask, Task, TaskComment, User
 from app.schemas import (
     AuditLogOut,
+    CatalogsOut,
     CommentCreate,
     CommentOut,
+    ExcelImportResult,
     SubtaskCreate,
     SubtaskOut,
     SubtaskUpdate,
     TaskCreate,
     TaskOut,
     TaskUpdate,
+)
+from app.services.excel_service import (
+    build_excel_export,
+    compute_task_alert,
+    import_excel_workbook,
 )
 
 
@@ -34,13 +41,23 @@ def serialize_task(task: Task) -> TaskOut:
     assignee_names = [u.full_name for u in assignee_users]
     return TaskOut(
         id=task.id,
+        item_number=task.item_number,
         title=task.title,
         description=task.description,
+        result=task.result or "",
         status=task.status,
         priority=task.priority,
         category=task.category,
+        responsible_name=task.responsible_name or "",
+        responsible_origin=task.responsible_origin or "",
+        area=task.area or "",
+        dependency=task.dependency or "",
+        assigned_date=task.assigned_date,
+        activity_origin=task.activity_origin or "",
         reference_code=task.reference_code,
+        sort_order=task.sort_order,
         due_date=task.due_date,
+        alert=compute_task_alert(task.status, task.due_date),
         is_private=task.is_private,
         creator_id=task.creator_id,
         creator_name=task.creator.full_name if task.creator else "Usuario",
@@ -92,7 +109,11 @@ async def list_tasks(
     priority: str | None = None,
     assignee_id: int | None = None,
     category: str | None = None,
+    dependency: str | None = None,
+    responsible: str | None = None,
     overdue: bool = False,
+    no_due_date: bool = False,
+    no_responsible: bool = False,
     search: str | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -106,21 +127,92 @@ async def list_tasks(
         stmt = stmt.where(or_(Task.assignee_id == assignee_id, Task.assignees.any(User.id == assignee_id)))
     if category:
         stmt = stmt.where(Task.category == category)
+    if dependency:
+        stmt = stmt.where(Task.dependency == dependency)
+    if responsible:
+        stmt = stmt.where(Task.responsible_name.ilike(f"%{responsible.strip()}%"))
     if overdue:
         now = datetime.now(timezone.utc)
-        stmt = stmt.where(Task.due_date.is_not(None), Task.due_date < now, Task.status != "completada")
+        stmt = stmt.where(Task.due_date.is_not(None), Task.due_date < now, Task.status != "cumplida")
+    if no_due_date:
+        stmt = stmt.where(Task.due_date.is_(None), Task.status != "cumplida")
+    if no_responsible:
+        stmt = stmt.where(or_(Task.responsible_name == "", Task.responsible_name.is_(None)))
     if search:
         like_term = f"%{search.strip()}%"
         stmt = stmt.where(
             or_(
                 Task.title.ilike(like_term),
                 Task.description.ilike(like_term),
+                Task.result.ilike(like_term),
+                Task.responsible_name.ilike(like_term),
+                Task.area.ilike(like_term),
+                Task.dependency.ilike(like_term),
                 Task.reference_code.ilike(like_term),
             )
         )
-    stmt = stmt.order_by(Task.updated_at.desc(), Task.id.desc())
+    stmt = stmt.order_by(Task.item_number.asc().nullslast(), Task.updated_at.desc(), Task.id.desc())
     res = await db.execute(stmt)
     return [serialize_task(t) for t in res.scalars().all()]
+
+
+@router.get("/catalogs", response_model=CatalogsOut)
+async def get_catalogs(
+    _: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(select(CatalogItem).order_by(CatalogItem.value.asc()))
+    items = res.scalars().all()
+    grouped: dict[str, list[str]] = {
+        "dependency": [],
+        "area": [],
+        "responsible": [],
+        "responsible_origin": [],
+        "activity_origin": [],
+    }
+    for it in items:
+        if it.kind in grouped:
+            grouped[it.kind].append(it.value)
+    return CatalogsOut(
+        dependencies=grouped["dependency"],
+        areas=grouped["area"],
+        responsibles=grouped["responsible"],
+        responsible_origins=grouped["responsible_origin"],
+        activity_origins=grouped["activity_origin"],
+    )
+
+
+@router.post("/import-excel", response_model=ExcelImportResult)
+async def import_tasks_excel(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    filename = (file.filename or "").lower()
+    if not filename.endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Por favor sube un archivo Excel en formato .xlsx")
+    data = await file.read()
+    try:
+        result = await import_excel_workbook(data, current_user, db)
+        return ExcelImportResult(**result)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"No se pudo importar el archivo Excel: {exc}") from exc
+
+
+@router.get("/export-excel")
+async def export_tasks_excel(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = _apply_visibility_filter(select(Task), current_user).order_by(Task.item_number.asc().nullslast(), Task.id.asc())
+    res = await db.execute(stmt)
+    tasks = list(res.scalars().all())
+    xlsx_bytes = build_excel_export(tasks)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Tablero_Seguimiento_Secretaria_General.xlsx"'},
+    )
 
 
 @router.get("/export")
@@ -208,18 +300,27 @@ async def create_task(
 
     now = datetime.now(timezone.utc)
     task = Task(
+        item_number=payload.item_number,
         title=payload.title.strip(),
         description=payload.description.strip(),
+        result=payload.result.strip(),
         status=payload.status,
         priority=payload.priority,
-        category=payload.category.strip() or "General",
+        category=(payload.dependency or payload.category or "Secretaría General").strip(),
+        responsible_name=payload.responsible_name.strip(),
+        responsible_origin=payload.responsible_origin.strip(),
+        area=payload.area.strip(),
+        dependency=payload.dependency.strip(),
+        assigned_date=payload.assigned_date or now,
+        activity_origin=payload.activity_origin.strip(),
         reference_code=payload.reference_code.strip() if payload.reference_code else None,
+        sort_order=payload.sort_order,
         due_date=payload.due_date,
         is_private=payload.is_private,
         creator_id=current_user.id,
         assignee_id=assignee_users[0].id if assignee_users else None,
         assignees=assignee_users,
-        completed_at=now if payload.status == "completada" else None,
+        completed_at=now if payload.status == "cumplida" else None,
     )
     db.add(task)
     await db.flush()
@@ -280,10 +381,13 @@ async def update_task(
     if payload.description is not None and payload.description.strip() != task.description:
         changes["description"] = {"from": task.description[:80], "to": payload.description.strip()[:80]}
         task.description = payload.description.strip()
+    if payload.result is not None and payload.result.strip() != (task.result or ""):
+        changes["result"] = {"from": (task.result or "")[:80], "to": payload.result.strip()[:80]}
+        task.result = payload.result.strip()
     if payload.status is not None and payload.status != task.status:
         changes["status"] = {"from": task.status, "to": payload.status}
         task.status = payload.status
-        task.completed_at = datetime.now(timezone.utc) if payload.status == "completada" else None
+        task.completed_at = datetime.now(timezone.utc) if payload.status == "cumplida" else None
         action = "status_changed"
     if payload.priority is not None and payload.priority != task.priority:
         changes["priority"] = {"from": task.priority, "to": payload.priority}
@@ -291,6 +395,26 @@ async def update_task(
     if payload.category is not None and payload.category != task.category:
         changes["category"] = {"from": task.category, "to": payload.category}
         task.category = payload.category
+    if payload.responsible_name is not None and payload.responsible_name.strip() != (task.responsible_name or ""):
+        changes["responsible_name"] = {"from": task.responsible_name, "to": payload.responsible_name.strip()}
+        task.responsible_name = payload.responsible_name.strip()
+    if payload.responsible_origin is not None and payload.responsible_origin.strip() != (task.responsible_origin or ""):
+        changes["responsible_origin"] = {"from": task.responsible_origin, "to": payload.responsible_origin.strip()}
+        task.responsible_origin = payload.responsible_origin.strip()
+    if payload.area is not None and payload.area.strip() != (task.area or ""):
+        changes["area"] = {"from": task.area, "to": payload.area.strip()}
+        task.area = payload.area.strip()
+    if payload.dependency is not None and payload.dependency.strip() != (task.dependency or ""):
+        changes["dependency"] = {"from": task.dependency, "to": payload.dependency.strip()}
+        task.dependency = payload.dependency.strip()
+        if task.dependency:
+            task.category = task.dependency[:120]
+    if payload.activity_origin is not None and payload.activity_origin.strip() != (task.activity_origin or ""):
+        changes["activity_origin"] = {"from": task.activity_origin, "to": payload.activity_origin.strip()}
+        task.activity_origin = payload.activity_origin.strip()
+    if payload.assigned_date is not None and payload.assigned_date != task.assigned_date:
+        changes["assigned_date"] = {"from": str(task.assigned_date), "to": str(payload.assigned_date)}
+        task.assigned_date = payload.assigned_date
     if payload.reference_code is not None and payload.reference_code != task.reference_code:
         changes["reference_code"] = {"from": task.reference_code, "to": payload.reference_code}
         task.reference_code = payload.reference_code or None

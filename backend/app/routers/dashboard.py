@@ -28,7 +28,7 @@ async def get_dashboard_summary(
     db: AsyncSession = Depends(get_db),
 ):
     now = datetime.now(timezone.utc)
-    soon_cutoff = now + timedelta(hours=48)
+    soon_cutoff = now + timedelta(days=7)
     week_cutoff = now - timedelta(days=7)
 
     tasks_res = await db.execute(
@@ -48,30 +48,41 @@ async def get_dashboard_summary(
 
     by_status = {s: 0 for s in TASK_STATUSES}
     by_category: dict[str, int] = {}
+    by_dependency: dict[str, int] = {}
     overdue = 0
-    due_soon = 0
-    blocked = 0
+    due_soon_7d = 0
+    no_due_date = 0
+    no_responsible = 0
+    suspended = 0
+    completed_total = 0
     completed_week = 0
     urgent_list: list[Task] = []
 
     for t in tasks:
         by_status[t.status] = by_status.get(t.status, 0) + 1
         by_category[t.category] = by_category.get(t.category, 0) + 1
+        dep_key = t.dependency or t.category or "Sin dependencia"
+        by_dependency[dep_key] = by_dependency.get(dep_key, 0) + 1
         due = _ensure_aware(t.due_date)
         completed = _ensure_aware(t.completed_at)
 
-        if t.status == "bloqueada":
-            blocked += 1
-        if t.status == "completada" and completed and completed >= week_cutoff:
-            completed_week += 1
-        if t.status != "completada":
-            is_overdue = bool(due and due < now)
-            is_soon = bool(due and now <= due <= soon_cutoff)
-            if is_overdue:
-                overdue += 1
-            elif is_soon:
-                due_soon += 1
-            if is_overdue or is_soon or t.priority == "urgente" or t.status == "bloqueada":
+        if not (t.responsible_name or "").strip():
+            no_responsible += 1
+
+        if t.status == "suspendida":
+            suspended += 1
+        if t.status == "cumplida":
+            completed_total += 1
+            if completed and completed >= week_cutoff:
+                completed_week += 1
+        else:
+            if due is None:
+                no_due_date += 1
+            else:
+                if due < now:
+                    overdue += 1
+                elif now <= due <= soon_cutoff:
+                    due_soon_7d += 1
                 urgent_list.append(t)
 
     workload: list[DashboardUserWorkload] = []
@@ -81,13 +92,13 @@ async def get_dashboard_summary(
             for t in tasks
             if t.assignee_id == u.id or any(a.id == u.id for a in (t.assignees or []))
         ]
-        u_active = sum(1 for t in u_tasks if t.status != "completada")
+        u_active = sum(1 for t in u_tasks if t.status != "cumplida")
         u_overdue = sum(
             1
             for t in u_tasks
-            if t.status != "completada" and _ensure_aware(t.due_date) and _ensure_aware(t.due_date) < now
+            if t.status != "cumplida" and _ensure_aware(t.due_date) and _ensure_aware(t.due_date) < now
         )
-        u_completed = sum(1 for t in u_tasks if t.status == "completada")
+        u_completed = sum(1 for t in u_tasks if t.status == "cumplida")
         workload.append(
             DashboardUserWorkload(
                 user_id=u.id,
@@ -101,22 +112,26 @@ async def get_dashboard_summary(
 
     urgent_list.sort(
         key=lambda x: (
-            0 if (_ensure_aware(x.due_date) and _ensure_aware(x.due_date) < now) else 1,
-            0 if x.priority == "urgente" else 1,
             _ensure_aware(x.due_date) or datetime.max.replace(tzinfo=timezone.utc),
+            x.item_number or 999999,
         )
     )
 
     return DashboardSummary(
-        total_active=sum(1 for t in tasks if t.status != "completada"),
+        total_tasks=len(tasks),
+        total_active=sum(1 for t in tasks if t.status != "cumplida"),
+        completed_total=completed_total,
         overdue=overdue,
-        due_soon_48h=due_soon,
-        blocked=blocked,
+        due_soon_7d=due_soon_7d,
+        no_due_date=no_due_date,
+        no_responsible=no_responsible,
+        suspended=suspended,
         completed_this_week=completed_week,
         by_status=by_status,
+        by_dependency=by_dependency,
         by_category=by_category,
         by_user=workload,
-        urgent_tasks=[serialize_task(t) for t in urgent_list[:8]],
+        urgent_tasks=[serialize_task(t) for t in urgent_list[:60]],
     )
 
 
