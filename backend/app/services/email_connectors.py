@@ -174,13 +174,37 @@ def test_imap_connection(
             pass
 
 
-async def fetch_graph_readonly(access_token: str, limit: int = 20) -> list[dict[str, Any]]:
+async def acquire_graph_app_token(tenant_id: str, client_id: str, client_secret: str) -> str:
+    """Acquires an App-Only OAuth 2.0 access token via Client Credentials flow."""
+    url = f"https://login.microsoftonline.com/{tenant_id.strip()}/oauth2/v2.0/token"
+    form_data = {
+        "client_id": client_id.strip(),
+        "client_secret": client_secret.strip(),
+        "grant_type": "client_credentials",
+        "scope": "https://graph.microsoft.com/.default",
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(url, data=form_data)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Error obteniendo token Entra ID ({resp.status_code}): {resp.text[:250]}")
+        token = resp.json().get("access_token")
+        if not token:
+            raise RuntimeError("Microsoft Entra ID no devolvió access_token")
+        return token
+
+
+async def fetch_graph_readonly(
+    access_token: str,
+    limit: int = 20,
+    user_email: str | None = None,
+) -> list[dict[str, Any]]:
     """
     Reads Microsoft 365 messages via Graph API GET (Mail.Read).
     Strictly read-only; never modifies isRead.
     """
+    base_path = f"users/{user_email.strip()}" if user_email else "me"
     url = (
-        f"https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages"
+        f"https://graph.microsoft.com/v1.0/{base_path}/mailFolders/inbox/messages"
         f"?$top={limit}&$orderby=receivedDateTime desc"
         f"&$select=id,internetMessageId,subject,from,receivedDateTime,bodyPreview,body"
     )
@@ -217,12 +241,13 @@ async def fetch_graph_readonly(access_token: str, limit: int = 20) -> list[dict[
     return items
 
 
-async def test_graph_connection(access_token: str) -> str:
+async def test_graph_connection(access_token: str, user_email: str | None = None) -> str:
     headers = {"Authorization": f"Bearer {access_token}"}
+    base_path = f"users/{user_email.strip()}" if user_email else "me"
+    url = f"https://graph.microsoft.com/v1.0/{base_path}/mailFolders/inbox/messages?$top=1&$select=id,subject"
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get("https://graph.microsoft.com/v1.0/me?$select=displayName,mail,userPrincipalName", headers=headers)
+        resp = await client.get(url, headers=headers)
         if resp.status_code >= 400:
-            raise RuntimeError(f"Microsoft Graph error {resp.status_code}: {resp.text[:200]}")
-        profile = resp.json()
-        addr = profile.get("mail") or profile.get("userPrincipalName") or "usuario"
-        return f"Conexión Microsoft 365 (Mail.Read) exitosa para {addr}"
+            raise RuntimeError(f"Microsoft Graph error {resp.status_code}: {resp.text[:250]}")
+        target = user_email or "usuario autenticado"
+        return f"Conexión Microsoft 365 (Mail.Read solo lectura) exitosa para {target}"

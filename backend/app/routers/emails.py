@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
+from app.config import get_settings
 from app.database import get_db
 from app.models import AuditLog, EmailDraft, Notification, Task, User, UserMailConfig
 from app.routers.tasks import _resolve_assignees, serialize_task
@@ -21,6 +22,7 @@ from app.schemas import (
     TaskOut,
 )
 from app.services.email_connectors import (
+    acquire_graph_app_token,
     decrypt_secret,
     encrypt_secret,
     fetch_graph_readonly,
@@ -38,9 +40,18 @@ from app.services.email_extractor import (
 router = APIRouter(prefix="/api/emails", tags=["emails"])
 
 
+_APP_CREDENTIALS_SENTINEL = "__MS_GRAPH_APP_CLIENT_CREDENTIALS__"
+
+
+def _has_graph_app_creds() -> bool:
+    s = get_settings()
+    return bool(s.ms_graph_tenant_id and s.ms_graph_client_id and s.ms_graph_client_secret)
+
+
 def _config_to_out(cfg: UserMailConfig | None) -> MailConfigOut:
+    app_ok = _has_graph_app_creds()
     if not cfg:
-        return MailConfigOut(configured=False)
+        return MailConfigOut(configured=False, graph_app_configured=app_ok)
     return MailConfigOut(
         configured=True,
         provider=cfg.provider,
@@ -51,6 +62,7 @@ def _config_to_out(cfg: UserMailConfig | None) -> MailConfigOut:
         auto_sync_minutes=cfg.auto_sync_minutes,
         is_enabled=cfg.is_enabled,
         has_secret=bool(cfg.encrypted_secret),
+        graph_app_configured=app_ok,
         last_sync_at=cfg.last_sync_at,
         last_error=cfg.last_error,
     )
@@ -78,15 +90,19 @@ async def upsert_my_mail_config(
     cfg = res.scalar_one_or_none()
 
     if not cfg:
-        if not payload.secret:
-            raise HTTPException(status_code=400, detail="Debes ingresar la contraseña de aplicación o token de acceso")
+        secret_to_store = payload.secret
+        if not secret_to_store:
+            if payload.provider == "ms_graph" and _has_graph_app_creds():
+                secret_to_store = _APP_CREDENTIALS_SENTINEL
+            else:
+                raise HTTPException(status_code=400, detail="Debes ingresar la contraseña de aplicación o token de acceso")
         cfg = UserMailConfig(
             user_id=current_user.id,
             provider=payload.provider,
             email_address=payload.email_address.strip(),
             imap_host=payload.imap_host.strip() if payload.imap_host else None,
             imap_port=payload.imap_port,
-            encrypted_secret=encrypt_secret(payload.secret),
+            encrypted_secret=encrypt_secret(secret_to_store),
             folder=payload.folder.strip() or "INBOX",
             auto_sync_minutes=payload.auto_sync_minutes,
             is_enabled=payload.is_enabled,
@@ -99,6 +115,8 @@ async def upsert_my_mail_config(
         cfg.imap_port = payload.imap_port
         if payload.secret:
             cfg.encrypted_secret = encrypt_secret(payload.secret)
+        elif payload.provider == "ms_graph" and _has_graph_app_creds():
+            cfg.encrypted_secret = encrypt_secret(_APP_CREDENTIALS_SENTINEL)
         cfg.folder = payload.folder.strip() or "INBOX"
         cfg.auto_sync_minutes = payload.auto_sync_minutes
         cfg.is_enabled = payload.is_enabled
@@ -131,9 +149,12 @@ async def test_my_mail_config(
     if not secret:
         res = await db.execute(select(UserMailConfig).where(UserMailConfig.user_id == current_user.id))
         cfg = res.scalar_one_or_none()
-        if not cfg:
+        if cfg:
+            secret = decrypt_secret(cfg.encrypted_secret)
+        elif payload.provider == "ms_graph" and _has_graph_app_creds():
+            secret = _APP_CREDENTIALS_SENTINEL
+        else:
             raise HTTPException(status_code=400, detail="Ingresa la contraseña o token para probar la conexión")
-        secret = decrypt_secret(cfg.encrypted_secret)
 
     try:
         if payload.provider == "imap":
@@ -148,7 +169,12 @@ async def test_my_mail_config(
                 payload.folder.strip() or "INBOX",
             )
         else:
-            msg = await test_graph_connection(secret)
+            if secret == _APP_CREDENTIALS_SENTINEL or (not payload.secret and _has_graph_app_creds()):
+                s = get_settings()
+                token = await acquire_graph_app_token(s.ms_graph_tenant_id, s.ms_graph_client_id, s.ms_graph_client_secret)
+                msg = await test_graph_connection(token, user_email=payload.email_address.strip())
+            else:
+                msg = await test_graph_connection(secret)
         return {"ok": True, "message": msg}
     except HTTPException:
         raise
@@ -234,7 +260,12 @@ async def sync_my_mailbox(
                 limit,
             )
         else:
-            messages = await fetch_graph_readonly(secret, limit=limit)
+            if secret == _APP_CREDENTIALS_SENTINEL or _has_graph_app_creds():
+                s = get_settings()
+                token = await acquire_graph_app_token(s.ms_graph_tenant_id, s.ms_graph_client_id, s.ms_graph_client_secret)
+                messages = await fetch_graph_readonly(token, limit=limit, user_email=cfg.email_address)
+            else:
+                messages = await fetch_graph_readonly(secret, limit=limit)
     except Exception as exc:
         cfg.last_error = str(exc)[:500]
         await db.commit()

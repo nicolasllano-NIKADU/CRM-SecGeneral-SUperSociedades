@@ -40,7 +40,7 @@ export default function CorreosPage() {
   >({});
 
   // Mail config form
-  const [provider, setProvider] = useState<"imap" | "ms_graph">("imap");
+  const [provider, setProvider] = useState<"imap" | "ms_graph">("ms_graph");
   const [emailAddress, setEmailAddress] = useState("");
   const [imapHost, setImapHost] = useState("outlook.office365.com");
   const [imapPort, setImapPort] = useState(993);
@@ -439,8 +439,10 @@ export default function CorreosPage() {
                 onChange={(e) => setProvider(e.target.value as "imap" | "ms_graph")}
                 className="w-full rounded-xl border border-slate-200 px-3 py-2"
               >
-                <option value="imap">IMAP Seguro (Outlook / Exchange)</option>
-                <option value="ms_graph">Microsoft 365 Graph API (Token)</option>
+                <option value="ms_graph">
+                  Microsoft 365 Corporativo (Graph API — Automático)
+                </option>
+                <option value="imap">IMAP Seguro (Otros servidores)</option>
               </select>
             </div>
             <div>
@@ -481,25 +483,35 @@ export default function CorreosPage() {
             </div>
           )}
 
-          <div>
-            <label className="mb-1 block font-semibold text-slate-700">
-              {provider === "imap"
-                ? "Contraseña o App Password"
-                : "Token de acceso Microsoft Graph (Mail.Read)"}
-            </label>
-            <input
-              type="password"
-              required={!config?.configured}
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-              placeholder={
-                config?.has_secret
-                  ? "•••••••• (dejar vacío para conservar el secreto guardado)"
-                  : "Ingresa tu contraseña de aplicación o token"
-              }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2"
-            />
-          </div>
+          {provider === "ms_graph" && config?.graph_app_configured ? (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-900">
+              <strong>Credenciales corporativas de Microsoft 365 activas en el servidor.</strong>{" "}
+              Solo ingresa tu correo institucional autorizado (ej.{" "}
+              <code className="rounded bg-white/80 px-1">NLlano@supersociedades.gov.co</code>) y
+              haz clic en <strong>Probar conexión</strong> y <strong>Guardar Configuración</strong>;
+              el token OAuth 2.0 se renueva automáticamente.
+            </div>
+          ) : (
+            <div>
+              <label className="mb-1 block font-semibold text-slate-700">
+                {provider === "imap"
+                  ? "Contraseña o App Password"
+                  : "Token de acceso Microsoft Graph (Mail.Read)"}
+              </label>
+              <input
+                type="password"
+                required={!config?.configured}
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder={
+                  config?.has_secret
+                    ? "•••••••• (dejar vacío para conservar el secreto guardado)"
+                    : "Ingresa tu contraseña de aplicación o token"
+                }
+                className="w-full rounded-xl border border-slate-200 px-3 py-2"
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>

@@ -132,6 +132,7 @@ export interface MailConfigOut {
   auto_sync_minutes: number;
   is_enabled: boolean;
   has_secret: boolean;
+  graph_app_configured?: boolean;
   last_sync_at?: string | null;
   last_error?: string | null;
 }

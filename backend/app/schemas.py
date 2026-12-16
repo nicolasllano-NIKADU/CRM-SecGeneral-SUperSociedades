@@ -206,6 +206,7 @@ class MailConfigOut(BaseModel):
     auto_sync_minutes: int = 0
     is_enabled: bool = False
     has_secret: bool = False
+    graph_app_configured: bool = False
     last_sync_at: datetime | None = None
     last_error: str | None = None
 
